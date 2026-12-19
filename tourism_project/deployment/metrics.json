@@ -1,0 +1,6 @@
+{
+  "source": "colab_manual_fallback",
+  "model": "XGBClassifier",
+  "test_roc_auc": 0.9365,
+  "notes": "Replace with workflow-generated metrics.json once Actions passes"
+}
