@@ -1,0 +1,109 @@
+name: Visit With Us MLOps Pipeline
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - "tourism_project/data/**"
+      - "tourism_project/model_building/**"
+      - "tourism_project/deployment/app.py"
+      - "requirements.txt"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  data-registration:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install pandas
+
+      - name: Validate dataset schema & summary
+        run: |
+          python -c '
+          import pandas as pd
+          df = pd.read_csv("tourism_project/data/tourism.csv")
+          print("Shape:", df.shape)
+          print("Columns:", list(df.columns))
+          assert "ProdTaken" in df.columns, "Missing target column ProdTaken!"
+          print("Null counts:\n", df.isnull().sum())
+          '
+
+  data-preparation:
+    needs: data-registration
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install pandas scikit-learn
+
+      - name: Run data preparation
+        run: python tourism_project/model_building/prep.py
+
+      - name: Upload train/test splits artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: train-test-splits
+          path: |
+            tourism_project/model_building/Xtrain.csv
+            tourism_project/model_building/Xtest.csv
+            tourism_project/model_building/ytrain.csv
+            tourism_project/model_building/ytest.csv
+
+  model-building:
+    needs: data-preparation
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install pandas scikit-learn xgboost joblib
+
+      - name: Download train/test splits artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: train-test-splits
+          path: tourism_project/model_building
+
+      - name: Train, tune, log params & evaluate model
+        run: |
+          python tourism_project/model_building/train.py
+          echo "### Model Tuning & Evaluation Summary" >> $GITHUB_STEP_SUMMARY
+          echo '```json' >> $GITHUB_STEP_SUMMARY
+          cat tourism_project/deployment/metrics.json >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY
+
+      - name: Commit and push best model & metrics to main
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add tourism_project/deployment/model.joblib tourism_project/deployment/metrics.json
+          if ! git diff --cached --quiet; then
+            git commit -m "Update trained model and metrics [skip ci]"
+            git push origin main
+          else
+            echo "No model updates to commit."
+          fi
